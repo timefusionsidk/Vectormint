@@ -14,15 +14,13 @@ const ITEMS: Array<[string, string]> = [
 
 export function Faq() {
   return (
-    <section id="faq" className="mx-auto mt-20 max-w-3xl px-4" aria-labelledby="faq-h">
-      <h2 id="faq-h" className="text-3xl font-bold">Frequently asked questions</h2>
-      <div className="mt-6 divide-y divide-line border-y border-line">
+    <section id="faq" className="band faq" aria-labelledby="faq-h">
+      <h2 id="faq-h">Questions</h2>
+      <div>
         {ITEMS.map(([q, a]) => (
-          <details key={q} className="group py-1">
-            <summary className="flex min-h-[48px] items-center justify-between gap-4 py-2 font-semibold">
-              {q} <ChevronDown size={18} className="shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
-            </summary>
-            <p className="pb-4 text-muted">{a}</p>
+          <details key={q}>
+            <summary>{q} <ChevronDown size={22} aria-hidden="true" /></summary>
+            <p>{a}</p>
           </details>
         ))}
       </div>

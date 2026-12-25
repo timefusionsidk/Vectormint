@@ -1,114 +1,85 @@
-import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ImagePlus, Trash2, Wand2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Maximize, Minus, Plus } from 'lucide-react'
 import type { useVectorizer } from '../useVectorizer'
-import { PreviewViewport, type PreviewBg, type PreviewMode } from './PreviewViewport'
-import { SettingsPanel } from './SettingsPanel'
-import { ProgressPanel } from './ProgressPanel'
-import { ResultPanel } from './ResultPanel'
-import { formatBytes } from '@/lib/filename'
+import { anchorPoints } from '../svg-inspect'
+import { ResultInfo } from './ResultInfo'
+import { Seg, SettingsPanel } from './SettingsPanel'
+import { ZipStage, type PreviewBg } from '@/features/zip/ZipStage'
+import { FIT, MAX_ZOOM, MIN_ZOOM, clampView, type View } from '@/features/zip/view'
+import { useZip } from '@/features/zip/useZip'
 
 type V = ReturnType<typeof useVectorizer>
 
-const TABS: Array<{ id: PreviewMode; label: string }> = [
-  { id: 'original', label: 'Original' }, { id: 'vector', label: 'Vector' }, { id: 'compare', label: 'Compare' },
-]
+const HALF = 0.62
 
-export function Workspace({ v, onReplace }: { v: V; onReplace: () => void }) {
-  const { source, settings, result, run, stale, problem } = v
-  const [mode, setMode] = useState<PreviewMode>('original')
+export function Workspace({ v, onChoose }: { v: V; onChoose: () => void }) {
+  const { source, settings, result } = v
+  const { position, set, glide } = useZip(0)
+  const [view, setView] = useState<View>(FIT)
   const [bg, setBg] = useState<PreviewBg>('checker')
-  const [settingsOpen, setSettingsOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches)
-  const settingsRef = useRef<HTMLDivElement>(null)
+  const [showPoints, setShowPoints] = useState(false)
   const root = useRef<HTMLElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
 
-  // New image: show the original and make the workspace the focus. New result: show the vector.
   const sourceUrl = source?.previewUrl
-  const resultUrl = result?.url
-  const [seen, setSeen] = useState<{ s?: string; r?: string }>({})
-  if (seen.s !== sourceUrl || seen.r !== resultUrl) {
-    setSeen({ s: sourceUrl, r: resultUrl })
-    if (seen.s !== sourceUrl) setMode('original')
-    else if (resultUrl) setMode((m) => (m === 'original' ? 'vector' : m))
-  }
+  const [seen, setSeen] = useState(sourceUrl)
+  if (seen !== sourceUrl) { setSeen(sourceUrl); setView(FIT) }
+
   useEffect(() => {
-    if (sourceUrl) root.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }, [sourceUrl])
+    set(0)
+    root.current?.scrollIntoView({ block: 'start' })
+  }, [sourceUrl, set])
+
+  // The first result for a picture unzips it. Later ones swap in behind the zip, wherever it was left.
+  const has = !!result
+  useEffect(() => { if (has) glide(HALF, 1200) }, [has, sourceUrl, glide])
+
+  const points = useMemo(() => (result && showPoints ? anchorPoints(result.svg) : null), [result, showPoints])
+  const box = () => ({ w: stage.current?.clientWidth ?? 1, h: stage.current?.clientHeight ?? 1 })
+  const zoom = useCallback((f: number) => setView((s) => {
+    const { w, h } = box()
+    const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, s.scale * f))
+    return clampView({ scale, x: (s.x * scale) / s.scale, y: (s.y * scale) / s.scale }, w, h)
+  }), [])
 
   if (!source) return null
-  const busy = !!run
-  const tabs = result ? TABS : TABS.slice(0, 1)
-  const label = !result ? 'Convert to SVG' : stale ? 'Apply Changes' : 'Settings applied'
-
-  const adjust = () => {
-    setSettingsOpen(true)
-    requestAnimationFrame(() => {
-      settingsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      settingsRef.current?.querySelector<HTMLElement>('input:not(:disabled)')?.focus({ preventScroll: true })
-    })
+  const { width, height } = source.info
+  const actualSize = () => {
+    const { w, h } = box()
+    const pad = Math.min(w, h) * 0.07
+    const fitted = Math.min(w - pad * 2, ((h - pad * 2) * width) / height)
+    setView({ scale: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / fitted)), x: 0, y: 0 })
   }
 
   return (
-    <section ref={root} id="workspace" aria-label="Conversion workspace" className="mx-auto max-w-6xl px-4 pt-6">
-      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold">{source.info.name}</p>
-          <p className="text-sm text-muted">{source.info.width} × {source.info.height} px · {formatBytes(source.info.bytes)} · {source.info.kind.toUpperCase()}</p>
-        </div>
-        <button type="button" className="btn" onClick={onReplace} disabled={busy}><ImagePlus size={18} aria-hidden="true" /> Replace</button>
-        <button type="button" className="btn" onClick={v.reset}><Trash2 size={18} aria-hidden="true" /> Remove</button>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="min-w-0">
-          <div role="tablist" aria-label="Preview" className="seg mb-3">
-            {tabs.map((t) => (
-              <button key={t.id} role="tab" type="button" id={`vm-tab-${t.id}`} aria-selected={mode === t.id} aria-controls="vm-preview"
-                tabIndex={mode === t.id ? 0 : -1}
-                onClick={() => setMode(t.id)}
-                onKeyDown={(e) => {
-                  const i = tabs.findIndex((x) => x.id === mode)
-                  if (e.key === 'ArrowRight') setMode(tabs[(i + 1) % tabs.length].id)
-                  else if (e.key === 'ArrowLeft') setMode(tabs[(i - 1 + tabs.length) % tabs.length].id)
-                  else return
-                  e.preventDefault()
-                  requestAnimationFrame(() => document.getElementById(`vm-tab-${tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length].id}`)?.focus())
-                }}
-                className={`inline-flex min-h-[38px] min-w-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold ${mode === t.id ? 'bg-panel text-ink shadow-sm' : 'text-muted'}`}>
-                {t.label}
-              </button>
-            ))}
+    <section ref={root} id="workspace" className="work" aria-label="Conversion workspace">
+      <div className="bench">
+        <ResultInfo v={v} onChoose={onChoose} />
+        <div className="viewer">
+          <div className="stage" ref={stage}>
+            <ZipStage outsideUrl={source.previewUrl} insideUrl={result?.url ?? null} outsideAlt="Original picture" insideAlt="Vector version"
+              aspect={width / height} position={position} onPosition={set} view={view} onView={setView} bg={bg} points={points} />
           </div>
-          <div id="vm-preview" role="tabpanel" aria-labelledby={`vm-tab-${mode}`}>
-            {busy ? (
-              <ProgressPanel stage={run.stage} startedAt={run.startedAt} onCancel={v.cancel} showQuantize={settings.preset !== 'bw'} />
-            ) : (
-              <PreviewViewport mode={mode} originalUrl={source.previewUrl} vectorUrl={result?.url ?? null} sourceWidth={source.info.width} bg={bg} onBg={setBg} />
-            )}
-          </div>
-          {stale && !busy && <p className="mt-2 text-sm text-muted">Showing the last completed version, not your current settings.</p>}
-        </div>
-
-        <div className="space-y-4">
-          {problem?.kind === 'convert' && (
-            <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
-              <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> <span>{problem.message}</span>
-            </p>
-          )}
-          <button type="button" className="btn btn-primary w-full" disabled={busy || (!!result && !stale)} onClick={v.convert}>
-            <Wand2 size={18} aria-hidden="true" /> {busy ? 'Converting…' : label}
-          </button>
-          {result && <ResultPanel result={result} originalBytes={source.info.bytes} stale={stale} onAdjust={adjust} onAnother={onReplace} />}
-
-          <div ref={settingsRef} className="rounded-[var(--radius-card)] border border-line bg-panel">
-            <button type="button" className="flex min-h-[48px] w-full items-center justify-between px-4 font-display text-lg font-bold lg:pointer-events-none" aria-expanded={settingsOpen} aria-controls="vm-settings" onClick={() => setSettingsOpen((o) => !o)}>
-              Settings <span className="text-sm font-normal text-muted lg:hidden">{settingsOpen ? 'Hide' : 'Show'}</span>
-            </button>
-            <div id="vm-settings" className={`${settingsOpen ? 'block' : 'hidden'} border-t border-line p-4 lg:block`}>
-              <SettingsPanel settings={settings} onChange={v.setSettings} sourceSize={source.info} disabled={busy} />
+          <div className="bar">
+            <div className="group" role="group" aria-label="Show">
+              <button type="button" className="btn small" disabled={!result} aria-pressed={position < 0.02} onClick={() => glide(0)}>Original</button>
+              <button type="button" className="btn small" disabled={!result} aria-pressed={position >= 0.02 && position < 0.98} onClick={() => glide(HALF)}>Both</button>
+              <button type="button" className="btn small" disabled={!result} aria-pressed={position >= 0.98} onClick={() => glide(1)}>Vector</button>
+              <button type="button" className="btn small" disabled={!result} aria-pressed={showPoints} onClick={() => setShowPoints((s) => !s)}>Points</button>
             </div>
+            <div className="group" role="group" aria-label="Zoom">
+              <button type="button" className="btn small icon" onClick={() => zoom(1 / 1.5)} aria-label="Zoom out"><Minus size={18} /></button>
+              <span className="count">{Math.round(view.scale * 100)}%</span>
+              <button type="button" className="btn small icon" onClick={() => zoom(1.5)} aria-label="Zoom in"><Plus size={18} /></button>
+              <button type="button" className="btn small icon" onClick={() => setView(FIT)} aria-label="Fit to view"><Maximize size={18} /></button>
+              <button type="button" className="btn small" onClick={actualSize} aria-label="Actual size">1:1</button>
+            </div>
+            <Seg<PreviewBg> name="vm-prev-bg" label="Preview background, not saved in the SVG" hideLabel value={bg} onChange={setBg}
+              options={[{ value: 'checker', label: 'Checks' }, { value: 'light', label: 'White' }, { value: 'dark', label: 'Dark' }]} />
           </div>
         </div>
       </div>
+      <SettingsPanel settings={settings} onChange={v.setSettings} sourceSize={source.info} />
     </section>
   )
 }

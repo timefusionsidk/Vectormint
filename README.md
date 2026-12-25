@@ -2,6 +2,17 @@
 
 Free, private, in-browser image-to-SVG converter (part of Timefusionsidk). React + TypeScript + Vite + Tailwind. Tracing runs in a Web Worker using ImageTracer.js (pinned 1.2.6). No backend, no uploads.
 
+## The idea
+
+The page is a zip. The original, in pixels, is on the outside; pulling the zip opens it and shows the vector underneath. Both sides share one box, so they stay lined up at every zoom level.
+
+- `src/features/zip/geometry.ts` works out the opening as pure functions of the slider position.
+- `src/features/zip/ZipStage.tsx` draws it, and handles dragging, keys, zoom and pan.
+- `src/assets/sample.svg` is the landing picture. `sample.png` is the same drawing at 32 x 38 pixels.
+- Tracing starts when a picture opens and again 0.3 s after a setting changes. Cancel stops it until the next change.
+
+Mint is VectorMint's colour on timefusionsidk.com. Type is Anybody and Instrument Sans, the same as the company site.
+
 ## Requirements
 
 Use Node.js 24 LTS and npm. The repository root is the application root.
@@ -17,7 +28,7 @@ npm run e2e          # real-browser checks against `vite preview` (needs a build
 ```
 
 ## How it works
-Validate by file signature (never extension alone) -> decode once into a base canvas (<=1800 px) -> resize to the working size -> read pixels once -> transfer buffer to worker -> alpha cut-out (>=50% opaque), optional blur, deterministic median-cut palette, snap pixels to palette (or black/white threshold) -> ImageTracer path tracing -> own SVG serializer (vector paths only) -> validation -> Blob URL preview/download. Cancel terminates the worker; a fresh one is created next time. Only ImageTracer's tracing is used; its palette/blur/SVG output are replaced because alpha counted in its colour distance and its hole coordinates were rounded to whole pixels.
+Validate by file signature (never extension alone) -> decode once into a base canvas (<=1800 px) -> resize to the working size -> read pixels once -> transfer buffer to worker -> alpha cut-out (>=50% opaque), optional blur, deterministic median-cut palette, snap pixels to palette (or black/white threshold) -> ImageTracer path tracing -> own SVG serializer (vector paths only) -> validation -> Blob URL preview/download. Cancelling, or changing a setting mid-trace, terminates the worker; a fresh one is created next time. Only ImageTracer's tracing is used; its palette/blur/SVG output are replaced because alpha counted in its colour distance and its hole coordinates were rounded to whole pixels.
 
 ## Configuration (`.env`, see `.env.example`; all public, no secrets)
 - `VITE_SITE_URL` canonical origin override. On Vercel, the deployment URL is used automatically; it generates canonical/og:url, `sitemap.xml`, and a `robots.txt` sitemap line.
@@ -46,6 +57,7 @@ For local configuration, copy `.env.example` to `.env.local`. Do not commit `.en
 
 - `src/components`, `src/pages`, `src/lib`: shared UI, routes, and helpers
 - `src/features/vectorizer`: processing pipeline, worker client, and workspace components
+- `src/features/zip`: the zip viewer
 - `src/workers`: browser worker entry point
 - `src/styles`, `src/types`: styles and tracing declarations
 - `public`: static favicon

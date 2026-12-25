@@ -16,7 +16,7 @@ export function ConsentBanner() {
         </p>
         <div className="flex gap-2">
           <button type="button" className="btn flex-1 sm:flex-none" onClick={() => setConsent('denied')}>Decline</button>
-          <button type="button" className="btn btn-primary flex-1 sm:flex-none" onClick={() => setConsent('granted')}>Accept</button>
+          <button type="button" className="btn solid flex-1 sm:flex-none" onClick={() => setConsent('granted')}>Accept</button>
         </div>
       </div>
     </section>

@@ -1,9 +1,8 @@
-export function LogoMark({ size = 28 }: { size?: number }) {
+export function LogoMark({ className = '' }: { className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="14" fill="var(--accent)" />
-      <path d="M14 46 C14 22 30 16 50 18 C48 38 40 50 14 46 Z" fill="var(--on-accent)" />
-      <path d="M22 42 C26 32 34 26 42 25" fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" />
+    <svg className={className} viewBox="0 0 48 48" aria-hidden="true">
+      <rect width="48" height="48" rx="13" />
+      <path d="M20 10h8v10h9v7h-9v7q0 4 8 2v7q-16 4-16-9v-7h-7v-7h7z" />
     </svg>
   )
 }
