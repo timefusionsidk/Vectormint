@@ -10,8 +10,11 @@ import { useConsent } from '@/lib/consent'
 import { useTheme } from '@/lib/theme'
 
 function ScrollToTop() {
-  const { pathname, hash } = useLocation()
-  useEffect(() => { if (!hash) window.scrollTo(0, 0) }, [pathname, hash])
+  const { pathname, hash, key } = useLocation()
+  useEffect(() => {
+    if (!hash) window.scrollTo(0, 0)
+    else document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [pathname, hash, key])
   return null
 }
 
@@ -21,7 +24,7 @@ export default function App() {
   useEffect(() => { if (consent === 'granted') loadAnalytics() }, [consent])
   return (
     <>
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-3 focus:text-on-accent">Skip to content</a>
+      <a href="#main" className="skip">Skip to content</a>
       <ScrollToTop />
       <Nav theme={theme} onToggleTheme={toggleTheme} />
       <main id="main">

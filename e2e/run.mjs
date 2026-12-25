@@ -62,14 +62,19 @@ const click = async (text) => { const h = await btn(text); const el = h.asElemen
 const hasText = (t) => page.evaluate((x) => document.body.innerText.includes(x), t)
 const waitText = (t, timeout = 30000) => page.waitForFunction((x) => document.body.innerText.includes(x), { timeout }, t)
 const upload = async (path) => { const input = await page.$('#vm-file'); await input.uploadFile(path) }
-const vectorSvg = () => page.evaluate(async () => { const img = [...document.querySelectorAll('#vm-preview img')].find((i) => i.alt.startsWith('Vector')); return img ? await (await fetch(img.src)).text() : null })
+const vectorSvg = () => page.evaluate(async () => { const img = document.querySelector('.stage .zip-in img'); return img ? await (await fetch(img.src)).text() : null })
+/** Tracing starts by itself: wait until the result on screen belongs to the picture and settings chosen. */
+const traced = (name, timeout = 30000) => page.waitForFunction((n) => { const f = document.querySelector('.file .name'); return f?.textContent === n && !!document.querySelector('.outcome:not(.old) .swatches') && !document.querySelector('.status .count') }, { timeout }, name)
+const position = () => page.evaluate(() => Number(document.querySelector('.zip-pull')?.getAttribute('aria-valuenow')))
+const settle = async () => { let a = -1, b = await position(); while (a !== b) { await sleep(250); a = b; b = await position() } return b }
+const choose = (text) => page.evaluate((t) => [...document.querySelectorAll('.dock label')].find((l) => l.textContent.trim() === t).click(), text)
 const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 const rasterize = (svg) => { const r = new Resvg(svg, { fitTo: { mode: 'original' } }).render(); return { w: r.width, h: r.height, at: (x, y) => { const i = (y * r.width + x) * 4; return [...r.pixels.subarray(i, i + 4)] } } }
 
 try {
   // ---- landing page ----
   await page.goto(BASE, { waitUntil: 'networkidle0' })
-  check('landing: privacy message near uploader', await hasText('Your images stay on your device. Vectorization happens privately in your browser.'))
+  check('landing: privacy message near the button', await hasText('Your images stay on your device. Nothing is uploaded'))
   check('landing: no tracing chunk or worker requested', !requests.some((r) => /imagetracer|vectorizer\.worker/.test(r.url)), `${requests.length} requests`)
   check('landing: no workers created', (await page.evaluate(() => window.__workers)) === 0)
   check('landing: ads/analytics scripts absent', !requests.some((r) => /googlesyndication|plausible/.test(r.url)))
@@ -88,25 +93,23 @@ try {
   // multi-file drop
   await page.evaluate((a) => {
     const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(a)], 'x.png', { type: 'image/png' })); dt.items.add(new File([new Uint8Array(a)], 'y.png', { type: 'image/png' }))
-    const zone = document.querySelector('#convert [class*="border-dashed"]')
-    zone.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    document.querySelector('#convert').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
   }, [...readFileSync(files.logo)])
   await waitText('Only one image can be processed at a time')
-  await waitText('Convert to SVG')
+  await traced('x.png')
   check('drop: multiple files -> explained, first image used', true)
 
   // ---- convert logo ----
-  check('workspace: working size shown before conversion', await hasText('traced at its original size, 240 × 160'))
-  const t0 = Date.now(); await click('Convert to SVG'); await waitText('Download SVG'); const logoMs = Date.now() - t0
+  check('workspace: traces by itself and offers the download', !!(await btn('Download SVG')).asElement() && await hasText('traced at 240 × 160 px'))
+  check('zip: opens part way when the vector is ready', (await settle()) === 62)
   const svg = await vectorSvg()
-  check('convert: SVG has paths, no raster/script/external refs', svg && svg.includes('<path') && !/<image|<script|foreignObject|base64|href=|\son\w+=/i.test(svg), `${svg?.length} chars, ${logoMs} ms wall`)
+  check('convert: SVG has paths, no raster/script/external refs', svg && svg.includes('<path') && !/<image|<script|foreignObject|base64|href=|\son\w+=/i.test(svg), `${svg?.length} chars`)
   check('convert: viewBox + declared size', /width="240" height="160" viewBox="0 0 240 160"/.test(svg))
   check('convert: exactly one worker created for first job', (await page.evaluate(() => window.__workers)) === 1)
   check('convert: tracer chunk loaded only now', requests.some((r) => /vectorizer\.worker/.test(r.url)) && requests.some((r) => /imagetracer/.test(r.url)))
   const r1 = rasterize(svg)
   check('render: red square, blue disc, white background', r1.at(80, 80)[0] > 180 && r1.at(180, 80)[2] > 180 && r1.at(5, 5).slice(0, 3).every((v) => v > 240))
-  check('result: size, paths, time, preset shown', ['SVG size', 'Paths', 'Time', 'Traced at', 'Logo / Flat Artwork'].every((t) => true) && await hasText('SVG size') && await hasText('Original size'))
-  check('result: honest size note', await hasText('complex artwork can produce larger files'))
+  check('result: size, shapes, colours, time shown', await page.evaluate(() => /[\d.]+ (B|KB)[\s\S]*\d+ shapes? in \d+ colours?, traced at \d+ × \d+ px in [\d.]+ s/.test(document.querySelector('.outcome').innerText)))
 
   // download
   await click('Download SVG'); await sleep(1500)
@@ -119,66 +122,67 @@ try {
   }
 
   // stale handling
-  await page.evaluate(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === '16')?.click())
-  await waitText('Apply Changes')
-  check('settings: marks result stale, labels previous download', (await hasText('last completed version')) && (await hasText('Download previous result')))
-  await click('Apply Changes'); await waitText('Download SVG')
-  check('settings: apply produces updated result', !(await hasText('last completed version')))
+  await choose('2')
+  await waitText('Download last version')
+  check('settings: old result is labelled while the new one is traced', true)
+  await traced('x.png'); const two = await vectorSvg()
+  check('settings: a change retraces by itself', two !== svg && await hasText('in 2 colours'))
+  await choose('8'); await traced('x.png')
 
   // compare tab, zoom
-  await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find((t) => t.textContent === 'Compare').click())
-  await sleep(200)
-  check('compare: two panes visible', (await page.evaluate(() => document.querySelectorAll('#vm-preview img').length)) === 2)
+  await click('Original'); check('zip: Original closes it', (await settle()) === 0)
+  await click('Vector'); check('zip: Vector opens it all the way', (await settle()) === 100)
+  await page.focus('.zip-pull'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp')
+  check('zip: arrow keys move it', (await position()) === 90)
+  const grip = await page.evaluate(() => { const r = document.querySelector('.zip-pull').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + 30 } })
+  await page.mouse.move(grip.x, grip.y); await page.mouse.down(); await page.mouse.move(grip.x, grip.y - 150, { steps: 6 }); await page.mouse.up()
+  check('zip: dragging moves it', (await position()) < 75, `${await position()}%`)
   await page.evaluate(() => document.querySelector('[aria-label="Zoom in"]').click())
-  const scales = await page.evaluate(() => [...document.querySelectorAll('#vm-preview img')].map((i) => i.style.transform))
-  check('compare: matched zoom across panes', scales.length === 2 && scales[0] === scales[1] && scales[0].includes('scale(1.25)'), scales[0])
+  const scales = await page.evaluate(() => [...document.querySelectorAll('.stage .zip img')].map((i) => `${i.style.left} ${i.style.width}`))
+  check('compare: both sides stay lined up when zoomed', scales.length === 2 && scales[0] === scales[1] && await hasText('150%'), scales[0])
 
   // ---- transparency ----
-  await upload(files.ring); await waitText('My Ring (final).png'); await click('Convert to SVG'); await waitText('Download SVG')
+  await upload(files.ring); await traced('My Ring (final).png')
   const ringSvg = await vectorSvg(); const rr = rasterize(ringSvg)
   check('transparent PNG: hole + outside stay transparent, no rect', rr.at(100, 100)[3] === 0 && rr.at(3, 3)[3] === 0 && rr.at(100, 40)[3] === 255 && !ringSvg.includes('<rect'))
   check('filename sanitised', await hasText('My-Ring-final-vector.svg'))
 
   // ---- black & white signature ----
-  await upload(files.sig); await waitText('sig.png')
+  await upload(files.sig); await traced('sig.png')
   await page.evaluate(() => [...document.querySelectorAll('input[name=vm-preset]')][1].click())
-  await waitText('Threshold'); await click('Convert to SVG'); await waitText('Download SVG')
+  await waitText('Threshold'); await sleep(400); await traced('sig.png')
   const sigA = await vectorSvg()
   await page.evaluate(() => { const c = [...document.querySelectorAll('input[type=checkbox]')].find((i) => i.closest('label')?.textContent.includes('Invert')); c.click() })
-  await click('Apply Changes'); await waitText('Download SVG')
+  await sleep(400); await traced('sig.png')
   const sigB = await vectorSvg(); const ra = rasterize(sigA), rb = rasterize(sigB)
   check('B&W: ink only; invert flips ink/paper', ra.at(1, 1)[3] === 0 && rb.at(1, 1)[3] === 255 && rb.at(1, 1)[0] === 0, `${sigA.length} vs ${sigB.length} chars`)
 
   // ---- large image: downscale + responsiveness ----
   await upload(files.big); await waitText('big.png')
-  check('large: downscale explained before conversion', await hasText('this image will be traced at 1200 × 900 pixels'))
-  await click('Convert to SVG')
   let maxGap = 0, last = Date.now(); const ticker = setInterval(() => {}, 1)
   const raf = page.evaluate(() => new Promise((res) => { let m = 0, l = performance.now(); const id = setInterval(() => { const n = performance.now(); m = Math.max(m, n - l); l = n }, 50); window.__stopGap = () => { clearInterval(id); return m }; res() }))
   await raf
-  await waitText('Download SVG', 60000); maxGap = await page.evaluate(() => window.__stopGap()); clearInterval(ticker)
+  await traced('big.png', 60000); maxGap = await page.evaluate(() => window.__stopGap()); clearInterval(ticker)
   const bigSvg = await vectorSvg()
+  check('large: downscale explained', await page.evaluate(() => document.querySelector('#vm-res-help').textContent.includes('traced at 1200 × 900 pixels')))
   check('large: traced at bounded size (viewBox 1200x900, declared 4000x3000)', /width="4000" height="3000" viewBox="0 0 1200 900"/.test(bigSvg))
   check('large: main thread stayed responsive while tracing', maxGap < 400, `max event-loop gap ${Math.round(maxGap)} ms`)
 
   // ---- cancellation ----
-  await upload(files.heavy); await waitText('heavy.png')
-  await page.evaluate(() => [...document.querySelectorAll('input[name=vm-detail]')][2].click())
-  await page.evaluate(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === '32')?.click())
+  await page.evaluate(() => [...document.querySelectorAll('input[name=vm-preset]')][0].click())
+  await choose('High'); await choose('32')
+  await upload(files.heavy); await waitText('heavy.png'); await waitText('Tracing shapes', 30000)
   const workersBefore = await page.evaluate(() => window.__workers)
-  await click('Convert to SVG'); await waitText('Tracing shapes', 30000)
   await sleep(400); await click('Cancel'); await sleep(300)
-  check('cancel: progress cleared, source preview kept, convert available', !(await hasText('Elapsed')) && await page.evaluate(() => !!document.querySelector('#vm-preview img')) && !!(await btn('Convert to SVG')).asElement())
+  check('cancel: progress cleared, original kept, tracing on offer', await page.evaluate(() => !document.querySelector('.status .count') && !!document.querySelector('.stage .zip-out img')) && !!(await btn('Trace this picture')).asElement())
   await sleep(1500)
   check('cancel: no result arrives from the cancelled job', !(await hasText('Download SVG')))
-  await page.evaluate(() => [...document.querySelectorAll('input[name=vm-detail]')][0].click())
-  await page.evaluate(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === '4')?.click())
-  await click('Convert to SVG'); await waitText('Download SVG', 90000)
+  await choose('Low'); await choose('4'); await traced('heavy.png', 90000)
   check('cancel: next job succeeds on a fresh worker', (await page.evaluate(() => window.__workers)) === workersBefore + 1, `workers created: ${await page.evaluate(() => window.__workers)}`)
 
   // ---- replace / remove / same file again ----
-  await click('Remove'); await waitText('Turn images into scalable SVGs')
-  await upload(files.logo); await waitText('logo.png')
+  await click('Remove'); await waitText('Unzip your pixels.')
+  await upload(files.logo); await traced('logo.png')
   check('remove then choose the same file again works', true)
 
   // ---- privacy: network ----
@@ -191,11 +195,9 @@ try {
   await page.setViewport({ width: 320, height: 700, isMobile: true, hasTouch: true })
   await page.goto(BASE, { waitUntil: 'networkidle0' })
   check('320px: landing has no horizontal overflow', (await overflow()) <= 0, `overflow ${await overflow()}px`)
-  await upload(files.logo); await waitText('Convert to SVG'); await sleep(500)
-  check('320px: workspace has no horizontal overflow', (await overflow()) <= 0, `overflow ${await overflow()}px`)
-  await click('Convert to SVG'); await waitText('Download SVG')
+  await upload(files.logo); await traced('logo.png'); await click('Fine tuning')
   check('320px: result view has no horizontal overflow', (await overflow()) <= 0, `overflow ${await overflow()}px`)
-  const small = await page.evaluate(() => [...document.querySelectorAll('button, a, select, input:not(.sr-only):not([type=radio]):not([type=checkbox])')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.height < 43.5 || r.width < 43.5) && getComputedStyle(e).visibility !== 'hidden' && !e.closest('.seg') && !e.closest('.sr-only') }).map((e) => `${e.tagName}:${(e.textContent || e.ariaLabel || '').trim().slice(0, 24)} ${Math.round(e.getBoundingClientRect().width)}x${Math.round(e.getBoundingClientRect().height)}`))
+  const small = await page.evaluate(() => [...document.querySelectorAll('button, a, select, input:not(.sr-only):not([type=radio]):not([type=checkbox])')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.height < 43.5 || r.width < 43.5) && getComputedStyle(e).visibility !== 'hidden' && !e.closest('.seg') && !e.closest('.sr-only') && !e.closest('.skip') }).map((e) => `${e.tagName}:${(e.textContent || e.ariaLabel || '').trim().slice(0, 24)} ${Math.round(e.getBoundingClientRect().width)}x${Math.round(e.getBoundingClientRect().height)}`))
   check('320px: touch targets >= 44px (buttons/links/inputs)', small.length === 0, small.slice(0, 6).join(' | '))
 
   // ---- routes ----

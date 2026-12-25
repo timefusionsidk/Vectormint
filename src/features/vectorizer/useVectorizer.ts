@@ -12,6 +12,7 @@ export interface ConversionResult {
   url: string
   blob: Blob
   filename: string
+  svg: string
   bytes: number
   pathCount: number
   paletteSize: number
@@ -33,6 +34,8 @@ export function useVectorizer() {
   const [run, setRun] = useState<RunState | null>(null)
   const [problem, setProblem] = useState<Problem | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  /** Set when the person stops a trace; tracing stays off until they change a setting or ask for it. */
+  const [stopped, setStopped] = useState(false)
 
   const clientRef = useRef<VectorizerClient | null>(null)
   const sourceRef = useRef<LoadedSource | null>(null)
@@ -65,6 +68,7 @@ export function useVectorizer() {
   const cancel = useCallback(() => {
     clientRef.current?.cancel()
     setRun(null)
+    setStopped(true)
   }, [])
 
   const selectFiles = useCallback(async (files: FileList | File[] | null) => {
@@ -75,6 +79,7 @@ export function useVectorizer() {
     clientRef.current?.cancel()
     setRun(null)
     setProblem(null)
+    setStopped(false)
     setNotice(list.length > 1 ? 'Only one image can be processed at a time, so VectorMint is using the first one.' : null)
     setLoading(true)
     try {
@@ -109,7 +114,11 @@ export function useVectorizer() {
   const convert = useCallback(() => {
     const src = sourceRef.current
     const c = client()
-    if (!src || c.busy) return
+    if (!src) return
+    // New settings replace whatever is still being traced.
+    c.cancel()
+    setRun(null)
+    setStopped(false)
     const s = settings
     const size = workingSize(src.info.width, src.info.height, s)
     let pixels: ArrayBuffer
@@ -136,7 +145,7 @@ export function useVectorizer() {
           const blob = new Blob([m.svg], { type: 'image/svg+xml' })
           if (resultRef.current) URL.revokeObjectURL(resultRef.current.url)
           const next: ConversionResult = {
-            url: URL.createObjectURL(blob), blob, filename: vectorFilename(src.info.name), bytes: blob.size,
+            url: URL.createObjectURL(blob), blob, svg: m.svg, filename: vectorFilename(src.info.name), bytes: blob.size,
             pathCount: m.pathCount, paletteSize: m.paletteSize, elapsedMs: Math.round(performance.now() - startedAt),
             workingWidth: size.width, workingHeight: size.height, preset: s.preset, key: settingsKey(s),
           }
@@ -155,10 +164,32 @@ export function useVectorizer() {
 
   const currentKey = useMemo(() => settingsKey(settings), [settings])
   const stale = !!result && result.key !== currentKey
+
+  // Trace as soon as a picture opens, and again shortly after the settings stop moving.
+  const traceRef = useRef(convert)
+  useEffect(() => { traceRef.current = convert }, [convert])
+  const tracedSource = useRef<LoadedSource | null>(null)
+  useEffect(() => {
+    if (!source) { tracedSource.current = null; return }
+    const first = tracedSource.current !== source
+    const id = setTimeout(() => {
+      if (!first && resultRef.current?.key === currentKey) {
+        // Back to the settings already on screen: drop any run started for the ones in between.
+        clientRef.current?.cancel()
+        setRun(null)
+        setProblem(null)
+        return
+      }
+      tracedSource.current = source
+      traceRef.current()
+    }, first ? 0 : 320)
+    return () => clearTimeout(id)
+  }, [source, currentKey])
+
   const working = source ? workingSize(source.info.width, source.info.height, settings) : null
 
   return {
-    settings, setSettings, source, loading, result, run, problem, notice, stale, working,
+    settings, setSettings, source, loading, result, run, problem, notice, stale, stopped, working,
     selectFiles, convert, cancel, reset, clearProblem: () => setProblem(null),
   }
 }

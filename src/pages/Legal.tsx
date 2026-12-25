@@ -4,10 +4,10 @@ import { usePageMeta } from '@/lib/meta'
 
 function Page({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <article className="prose-vm mx-auto max-w-3xl px-4 py-12">
-      <h1 className="text-4xl font-bold">{title}</h1>
+    <article className="prose-vm">
+      <h1>{title}</h1>
       {children}
-      <p className="mt-10"><Link to="/" className="link">Back to the converter</Link></p>
+      <p className="back"><Link to="/" className="link">Back to the converter</Link></p>
     </article>
   )
 }
@@ -22,7 +22,7 @@ export function Privacy() {
       <p>Source images and results are held in memory only while you use the page and are released when you replace, clear, or leave. They are not stored in localStorage, IndexedDB, or any cloud service.</p>
       <h2>What is stored in your browser</h2>
       <ul>
-        <li>Your light or dark theme choice.</li>
+        <li>Your light or dark theme choice, and whether the zip sound is on.</li>
         {consentRequired && <li>Your choice about advertising and statistics.</li>}
       </ul>
       <h2>Ordinary website requests</h2>
